@@ -14820,7 +14820,7 @@ function safeRun(label,fn){
 //    from the (user-editable) session blob
 //  - every privileged action re-verifies, not just the UI
 // ══════════════════════════════════════════════════════════════
-const APP_HTML_VERSION='13.3';
+const APP_HTML_VERSION='13.4';
 console.log('[Eracore OS] HTML build v'+APP_HTML_VERSION);
 document.title='Eracore — Marketing OS '+APP_HTML_VERSION; // window title always reflects the RUNNING build
 const SUPER_ADMINS=['daniyal','mz'];
@@ -18103,8 +18103,189 @@ window.__runDailyBrief=async function(opts={}){
   }finally{
     // put the UI back on the range the user had
     try{localStorage.setItem(PERF_RANGE_KEY,prevPreset);localStorage.setItem('ec-paid-preset',prevPreset);const sel=document.getElementById('paid-date-range');if(sel)sel.value=prevPreset;if(typeof perfRenderStrips==='function')perfRenderStrips();if(typeof perfActiveSurface==='function'&&perfActiveSurface()==='paid'&&typeof onPaidDateRangeChange==='function')onPaidDateRangeChange();}catch(e){}
+    // SEO snapshot rides on the same run; it never blocks or fails the paid brief
+    try{if(typeof window.__runSeoBrief==='function'){const sr=await window.__runSeoBrief(opts);console.log('[brief] seo snapshot:',JSON.stringify(sr).slice(0,300));}}catch(e){console.log('[brief] seo snapshot failed:',e&&e.message||e);}
     dbRunning=false;
   }
+};
+})();
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SEO BRIEF SNAPSHOT (added v13.4)
+// Writes seo-brief/latest-seo-snapshot.json through main.js (/write-file), next
+// to the paid daily brief. Search Console + GA4 are free; the Semrush Position
+// Tracking overview costs 100 API units, so it is pulled at most once per
+// Eastern day and never on the 30-minute timer. Chained from __runDailyBrief;
+// window.__runSeoBrief(opts) is the entry point. No UI of its own.
+// ═══════════════════════════════════════════════════════════════════════════
+(function(){
+const SB_TZ='America/New_York',SB_SITE='https://eracore.com/',SB_DAY=86400000;
+const SB_LAST_KEY='ec-seo-brief-last',SB_SEMRUSH_KEY='ec-seo-brief-semrush';
+const sbToday=()=>new Date().toLocaleDateString('en-CA',{timeZone:SB_TZ});
+const sbAdd=(s,n)=>{const d=new Date(s+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
+const sbDiff=(a,b)=>Math.round((new Date(b+'T12:00:00Z')-new Date(a+'T12:00:00Z'))/SB_DAY);
+const sbShiftMonths=(s,n)=>{const d=new Date(s+'T12:00:00Z');d.setUTCMonth(d.getUTCMonth()+n);return d.toISOString().slice(0,10);};
+const sbNow=()=>new Date().toLocaleString('en-GB',{timeZone:SB_TZ,day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})+' ET';
+const sbR=(n,d=2)=>{const f=Math.pow(10,d);return Math.round((Number(n)||0)*f)/f;};
+// Periods all end on `end` (inclusive). Month and quarter compare the same number
+// of days into the previous month / quarter, so a part-finished period is not
+// measured against a full one. The *Full ranges are the whole previous period.
+function sbRanges(end){
+  const mS=end.slice(0,8)+'01',mSpan=sbDiff(mS,end),pmS=sbShiftMonths(mS,-1),pmLast=sbAdd(mS,-1);
+  let pmE=sbAdd(pmS,mSpan);if(pmE>pmLast)pmE=pmLast;
+  const q=Math.floor((Number(end.slice(5,7))-1)/3),qS=end.slice(0,4)+'-'+String(q*3+1).padStart(2,'0')+'-01',qSpan=sbDiff(qS,end),pqS=sbShiftMonths(qS,-3),pqLast=sbAdd(qS,-1);
+  let pqE=sbAdd(pqS,qSpan);if(pqE>pqLast)pqE=pqLast;
+  return {week:{start:sbAdd(end,-6),end},prevWeek:{start:sbAdd(end,-13),end:sbAdd(end,-7)},
+    month:{start:mS,end},prevMonth:{start:pmS,end:pmE},prevMonthFull:{start:pmS,end:pmLast},
+    quarter:{start:qS,end},prevQuarter:{start:pqS,end:pqE},prevQuarterFull:{start:pqS,end:pqLast}};
+}
+
+// ── Search Console ────────────────────────────────────────────────────────
+async function sbGsc(body){
+  if(!gscToken){const ok=await refreshAccessToken();if(!ok)throw new Error('Search Console not connected');}
+  const url='https://www.googleapis.com/webmasters/v3/sites/'+encodeURIComponent(SB_SITE)+'/searchAnalytics/query';
+  const call=()=>fetch(url,{method:'POST',headers:{Authorization:'Bearer '+gscToken,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  let r=await call();
+  if(r.status===401){const ok=await refreshAccessToken();if(!ok)throw new Error('Search Console token refresh failed');r=await call();}
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error('Search Console '+r.status+(d.error&&d.error.message?': '+d.error.message:''));
+  return d.rows||[];
+}
+const SB_USA=[{groupType:'and',filters:[{dimension:'country',operator:'equals',expression:'usa'}]}];
+const sbGscRow=r=>r?{clicks:Math.round(r.clicks),impressions:Math.round(r.impressions),ctr:sbR(r.ctr*100),position:sbR(r.position,1)}:{clicks:0,impressions:0,ctr:0,position:null};
+async function sbGscTotals(rg,usa){
+  const b={startDate:rg.start,endDate:rg.end,rowLimit:1};if(usa)b.dimensionFilterGroups=SB_USA;
+  return sbGscRow((await sbGsc(b))[0]);
+}
+async function sbGscList(rg,dims,limit){
+  const rows=await sbGsc({startDate:rg.start,endDate:rg.end,dimensions:dims,rowLimit:limit});
+  return rows.map(r=>r.keys.concat([Math.round(r.clicks),Math.round(r.impressions),sbR(r.ctr*100),sbR(r.position,1)]));
+}
+async function sbFetchGsc(today,log){
+  // Search Console publishes 2–3 days late: anchor every period on the latest day that has data
+  const probe=await sbGsc({startDate:sbAdd(today,-12),endDate:today,dimensions:['date'],rowLimit:20});
+  if(!probe.length)throw new Error('Search Console returned no rows for the last 12 days');
+  const end=probe.map(r=>r.keys[0]).sort().pop();
+  const rg=sbRanges(end);const totals={};
+  for(const k of Object.keys(rg)){totals[k]={all:await sbGscTotals(rg[k],false),usa:await sbGscTotals(rg[k],true)};}
+  const daily=(await sbGsc({startDate:sbAdd(end,-34),endDate:end,dimensions:['date'],rowLimit:40})).map(r=>[r.keys[0],Math.round(r.clicks),Math.round(r.impressions),sbR(r.ctr*100),sbR(r.position,1)]).sort((a,b)=>a[0].localeCompare(b[0]));
+  const out={asOf:end,ranges:rg,totals,daily,
+    columns:{queries:['query','clicks','impressions','ctr','position'],pages:['page','clicks','impressions','ctr','position'],queryPages:['query','page','clicks','impressions','ctr','position']},
+    queries:{week:await sbGscList(rg.week,['query'],5000),prevWeek:await sbGscList(rg.prevWeek,['query'],5000),month:await sbGscList(rg.month,['query'],5000),prevMonth:await sbGscList(rg.prevMonth,['query'],5000)},
+    pages:{week:await sbGscList(rg.week,['page'],1000),prevWeek:await sbGscList(rg.prevWeek,['page'],1000),month:await sbGscList(rg.month,['page'],1000),prevMonth:await sbGscList(rg.prevMonth,['page'],1000)},
+    queryPages:{week:await sbGscList(rg.week,['query','page'],5000)}};
+  log('gsc ok to '+end+' · '+out.queries.week.length+' queries this week');
+  return out;
+}
+
+// ── GA4 ───────────────────────────────────────────────────────────────────
+async function sbGa4(body){
+  if(!ga4Token){const ok=await refreshGA4Token();if(!ok)throw new Error('GA4 not connected');}
+  const url='https://analyticsdata.googleapis.com/v1beta/properties/'+GA4_PROPERTY+':runReport';
+  const call=()=>fetch(url,{method:'POST',headers:{Authorization:'Bearer '+ga4Token,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  let r=await call();
+  if(r.status===401||r.status===403){const ok=await refreshGA4Token();if(!ok)throw new Error('GA4 token refresh failed');r=await call();}
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error('GA4 '+r.status+(d.error&&d.error.message?': '+d.error.message:''));
+  return d;
+}
+const SB_ORGANIC={filter:{fieldName:'sessionMedium',stringFilter:{matchType:'EXACT',value:'organic'}}};
+const SB_US={filter:{fieldName:'country',stringFilter:{matchType:'EXACT',value:'United States'}}};
+const SB_GA_METRICS=[{name:'sessions'},{name:'totalUsers'},{name:'engagedSessions'},{name:'conversions'}];
+const sbGaVals=mv=>({sessions:Number(mv[0].value)||0,users:Number(mv[1].value)||0,engagedSessions:Number(mv[2].value)||0,keyEvents:sbR(mv[3].value,1)});
+// GA4 takes at most 4 date ranges per request; with several ranges the last dimension is date_range_N
+async function sbGaTotals(rg,filter){
+  const names=Object.keys(rg),out={};
+  names.forEach(n=>out[n]={sessions:0,users:0,engagedSessions:0,keyEvents:0});
+  for(let i=0;i<names.length;i+=4){
+    const part=names.slice(i,i+4);
+    const body={dateRanges:part.map(n=>({startDate:rg[n].start,endDate:rg[n].end})),metrics:SB_GA_METRICS};
+    if(filter)body.dimensionFilter=filter;
+    const d=await sbGa4(body);
+    (d.rows||[]).forEach(row=>{
+      const dv=row.dimensionValues||[];const tag=dv.length?dv[dv.length-1].value:'date_range_0';
+      const idx=part.length===1?0:Number(String(tag).replace('date_range_',''))||0;
+      if(part[idx])out[part[idx]]=sbGaVals(row.metricValues);
+    });
+  }
+  return out;
+}
+async function sbGaBreakdown(rg,dims,filter,limit){
+  const body={dateRanges:[{startDate:rg.week.start,endDate:rg.week.end},{startDate:rg.prevWeek.start,endDate:rg.prevWeek.end}],dimensions:dims.map(n=>({name:n})),metrics:[{name:'sessions'},{name:'engagedSessions'},{name:'conversions'}],limit:limit||250};
+  if(filter)body.dimensionFilter=filter;
+  const d=await sbGa4(body);const map={};
+  (d.rows||[]).forEach(row=>{
+    const dv=row.dimensionValues.map(x=>x.value);const tag=dv.pop();const key=dv.join(' | ');
+    const o=map[key]||(map[key]={keys:dv,week:{sessions:0,engagedSessions:0,keyEvents:0},prevWeek:{sessions:0,engagedSessions:0,keyEvents:0}});
+    o[tag==='date_range_1'?'prevWeek':'week']={sessions:Number(row.metricValues[0].value)||0,engagedSessions:Number(row.metricValues[1].value)||0,keyEvents:sbR(row.metricValues[2].value,1)};
+  });
+  return Object.values(map).sort((a,b)=>b.week.sessions-a.week.sessions);
+}
+async function sbFetchGa4(yday,log){
+  const rg=sbRanges(yday);
+  const aiFilter={filter:{fieldName:'sessionSource',stringFilter:{matchType:'PARTIAL_REGEXP',value:AI_SOURCE_REGEX,caseSensitive:false}}};
+  const ai=await sbGaBreakdown(rg,['sessionSource','landingPage'],aiFilter,500);
+  ai.forEach(r=>{try{r.platform=(typeof aiPlatform==='function'?aiPlatform(r.keys[0]).name:r.keys[0]);}catch(e){r.platform=r.keys[0];}});
+  const out={asOf:yday,ranges:rg,
+    all:await sbGaTotals(rg,null),
+    organic:await sbGaTotals(rg,SB_ORGANIC),
+    organicUS:await sbGaTotals(rg,{andGroup:{expressions:[SB_ORGANIC,SB_US]}}),
+    ai:{totals:await sbGaTotals(rg,aiFilter),rows:ai},
+    organicLanding:await sbGaBreakdown(rg,['landingPage'],SB_ORGANIC,300)};
+  log('ga4 ok to '+yday+' · organic sessions this week '+out.organic.week.sessions+' · AI '+out.ai.totals.week.sessions);
+  return out;
+}
+
+// ── Semrush Position Tracking overview: 100 units flat, once per Eastern day ─
+async function sbFetchSemrush(today,allow,log){
+  let cached=null;try{cached=JSON.parse(localStorage.getItem(SB_SEMRUSH_KEY)||'null');}catch(e){}
+  const key=(typeof getSemrushKey==='function')?getSemrushKey():'';const campaignId=localStorage.getItem('ec-semrush-campaign-id')||'';
+  if(!key||!campaignId){if(cached)return Object.assign({cached:true},cached);throw new Error('Semrush key or campaign ID not set');}
+  if(cached&&(cached.day===today||!allow)){log('semrush: using cached overview from '+cached.day);return Object.assign({cached:true},cached);}
+  if(!allow)throw new Error('no cached overview yet (pulled only on the scheduled or manual run)');
+  const u='https://api.semrush.com/reports/v1/projects/'+campaignId+'/tracking/?key='+key+'&action=report&type=tracking_overview_organic&url='+encodeURIComponent('*.eracore.com/*');
+  const r=await fetch('http://127.0.0.1:8742/proxy?url='+encodeURIComponent(u));
+  const j=await r.json().catch(()=>null);
+  if(!r.ok||!j||j.top10==null){if(cached)return Object.assign({cached:true,error:'refresh failed, HTTP '+r.status},cached);throw new Error('Semrush overview HTTP '+r.status);}
+  const keep={};['total','visibility','differenceVisibility','all','all_improved','all_declined','all_difference','all_left','all_entered','top3','top3_improved','top3_declined','top3_difference','top3_left','top3_entered','top10','top10_improved','top10_declined','top10_difference','top10_left','top10_entered','top20','top20_improved','top20_declined','top20_difference','top20_left','top20_entered'].forEach(k=>{if(j[k]!=null)keep[k]=j[k];});
+  const fresh={day:today,fetchedAt:new Date().toISOString(),unitsSpent:100,overview:keep};
+  try{localStorage.setItem(SB_SEMRUSH_KEY,JSON.stringify(fresh));}catch(e){}
+  log('semrush overview pulled (100 units): top3 '+keep.top3+' · top10 '+keep.top10+' · top20 '+keep.top20+' · top100 '+keep.all);
+  return fresh;
+}
+
+async function sbWrite(name,content){
+  const r=await fetch('http://127.0.0.1:8742/write-file',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,content})});
+  const d=await r.json().catch(()=>({}));if(!d.ok)throw new Error('write '+name+': '+(d.error||r.status));return d.path;
+}
+function sbLocal(k,keepLast){try{let v=JSON.parse(localStorage.getItem(k)||'null');if(Array.isArray(v)&&keepLast)v=v.slice(-keepLast);return v;}catch(e){return null;}}
+
+let sbRunning=false;
+window.__runSeoBrief=async function(opts={}){
+  if(sbRunning)return {ok:false,error:'already running'};
+  const today=sbToday(),yday=sbAdd(today,-1);
+  const onTimer=!!opts.silent&&!opts.scheduled; // the 30-minute background timer
+  if(onTimer&&localStorage.getItem(SB_LAST_KEY)===today)return {ok:true,skipped:'already written today'};
+  sbRunning=true;const started=Date.now();const logs=[];const log=m=>{logs.push(m);console.log('[seo-brief]',m);};
+  try{
+    const snap={schema:1,generatedAt:new Date().toISOString(),refreshed:sbNow(),day:yday,sources:{}};
+    const step=async(name,fn)=>{try{const v=await fn();snap[name]=v;snap.sources[name]={status:'ok',asOf:(v&&(v.asOf||v.day))||yday};if(v&&v.cached&&v.error)snap.sources[name].detail=v.error;}catch(e){snap.sources[name]={status:'error',detail:String(e&&e.message||e)};log(name+' FAILED: '+(e&&e.message||e));}};
+    await step('gsc',()=>sbFetchGsc(today,log));
+    await step('ga4',()=>sbFetchGa4(yday,log));
+    await step('semrush',()=>sbFetchSemrush(today,!onTimer,log));
+    try{if(typeof blOverview!=='undefined'&&blOverview&&!blOverview.error){snap.backlinks={asOf:new Date(blOverview.fetched).toISOString().slice(0,10),refDomains:blOverview.domains,total:blOverview.total,ascore:blOverview.ascore,follows:blOverview.follows,nofollows:blOverview.nofollows,prev:blOverview.prev||null};snap.sources.backlinks={status:'ok',asOf:snap.backlinks.asOf,detail:'cached weekly pull'};}else snap.sources.backlinks={status:'error',detail:'no cached backlinks overview'};}catch(e){snap.sources.backlinks={status:'error',detail:String(e.message||e)};}
+    // what the team logs by hand inside Marketing OS (AEO weeks, deliverables, weekly Semrush entries)
+    snap.mos={aieoWeeks:sbLocal('ec-aieo-v1',12),deliverables:sbLocal('ec-deliv-v1',40),semrushWeekly:sbLocal('ec-semrush-v1',16)};
+    const body=JSON.stringify(snap);
+    const p=await sbWrite('seo-brief/latest-seo-snapshot.json',body);
+    await sbWrite('seo-brief/history/seo-snapshot-'+yday+'.json',body);
+    try{localStorage.setItem(SB_LAST_KEY,today);}catch(e){}
+    log('wrote '+p+' ('+Math.round(body.length/1024)+' KB)');
+    return {ok:true,day:yday,path:p,sources:snap.sources,ms:Date.now()-started,log:logs};
+  }catch(e){
+    log('FAILED: '+(e&&e.message||e));
+    return {ok:false,error:String(e&&e.message||e),log:logs};
+  }finally{sbRunning=false;}
 };
 })();
 
