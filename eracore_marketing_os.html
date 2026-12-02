@@ -14820,7 +14820,7 @@ function safeRun(label,fn){
 //    from the (user-editable) session blob
 //  - every privileged action re-verifies, not just the UI
 // ══════════════════════════════════════════════════════════════
-const APP_HTML_VERSION='13.6';
+const APP_HTML_VERSION='13.7';
 console.log('[Eracore OS] HTML build v'+APP_HTML_VERSION);
 document.title='Eracore — Marketing OS '+APP_HTML_VERSION; // window title always reflects the RUNNING build
 const SUPER_ADMINS=['daniyal','mz'];
@@ -18111,7 +18111,7 @@ window.__runDailyBrief=async function(opts={}){
 })();
 
 // ═══════════════════════════════════════════════════════════════════════════
-// SEO BRIEF SNAPSHOT AND TEAMS CARDS (v13.6 writes the five weekly cards; v13.4; v13.5 adds Monday-Sunday weeks, year-over-year, fresh Search Console data, Bing Webmaster, site map, site health, profiles)
+// SEO BRIEF SNAPSHOT AND TEAMS CARDS (v13.7 adds section tabs to the main card; v13.6 writes the five weekly cards; v13.4; v13.5 adds Monday-Sunday weeks, year-over-year, fresh Search Console data, Bing Webmaster, site map, site health, profiles)
 // Writes seo-brief/latest-seo-snapshot.json through main.js (/write-file), next
 // to the paid daily brief. Search Console + GA4 are free; the Semrush Position
 // Tracking overview costs 100 API units, so it is pulled at most once per
@@ -18335,7 +18335,7 @@ function sbBuildCards(snap,hist){
   const cell=(v,w,o)=>{const x={type:'TextBlock',text:String(v&&v.t!=null?v.t:v),size:'Small'};if(o.wrap)x.wrap=true;if(v&&v.c)x.color=v.c;if(o.bold)x.weight='Bolder';if(o.right)x.horizontalAlignment='Right';if(o.subtle)x.isSubtle=true;return {type:'Column',width:w,items:[x]};};
   const row=(vals,W,o)=>{o=o||{};const r={type:'ColumnSet',spacing:'Small',columns:vals.map((v,i)=>cell(v,W[i],{bold:o.bold,right:i>0,subtle:o.subtle,wrap:i===0}))};if(o.sep)r.separator=true;return r;};
   const table=(head,W,rows)=>rows.length?[row(head,W,{bold:true,subtle:true})].concat(rows.map((r,i)=>row(r,W,{sep:i===0}))):[tb('No data for this week.',{isSubtle:true})];
-  const tile=(t)=>({type:'Column',width:'stretch',items:[{type:'Container',style:'emphasis',items:[tb(t[0],{isSubtle:true}),{type:'TextBlock',text:String(t[1]),size:'Large',weight:'Bolder',spacing:'None'},tb((t[2]&&t[2].t!=null?t[2].t:t[2])||' ',Object.assign({spacing:'None'},t[2]&&t[2].c?{color:t[2].c}:{isSubtle:true}))]}]});
+  const tile=(t)=>({type:'Column',width:'stretch',style:'emphasis',items:[{type:'TextBlock',text:t[0],size:'Small',isSubtle:true},{type:'TextBlock',text:String(t[1]),size:'Large',weight:'Bolder',spacing:'None'},Object.assign({type:'TextBlock',text:String((t[2]&&t[2].t!=null?t[2].t:t[2])||' '),size:'Small',wrap:true,spacing:'None'},t[2]&&t[2].c?{color:t[2].c}:{isSubtle:true})]});
   const tiles=(arr,per)=>{const out=[];per=per||4;for(let i=0;i<arr.length;i+=per)out.push({type:'ColumnSet',spacing:'Small',columns:arr.slice(i,i+per).map(tile)});return out;};
   const box=(id,visible,items)=>({type:'Container',id:id,isVisible:!!visible,items:items});
   const tabs=(defs)=>({type:'ActionSet',spacing:'Small',actions:defs.map(d=>({type:'Action.ToggleVisibility',title:d[1],targetElements:defs.map(x=>({elementId:x[0],isVisible:x[0]===d[0]}))}))});
@@ -18367,16 +18367,15 @@ function sbBuildCards(snap,hist){
   }
   const spacer=w=>({type:'Column',width:w});
   function stage(indent,n,label,value,delta,split,us){
-    const inner={type:'Container',style:'emphasis',items:[{type:'ColumnSet',columns:[{type:'Column',width:'stretch',items:[{type:'TextBlock',text:n+'. '+label,weight:'Bolder',wrap:true},tb(split,{isSubtle:true,spacing:'None'})]},{type:'Column',width:'auto',items:[{type:'TextBlock',text:String(value),size:'Large',weight:'Bolder',horizontalAlignment:'Right'},tb(delta.t,Object.assign({spacing:'None',horizontalAlignment:'Right'},delta.c?{color:delta.c}:{isSubtle:true})),tb(us,{isSubtle:true,spacing:'None',horizontalAlignment:'Right'})]}]}]};
-    return indent?{type:'ColumnSet',spacing:'Small',columns:[spacer(indent),{type:'Column',width:100-2*indent,items:[inner]},spacer(indent)]}:Object.assign(inner,{spacing:'Small'});
+    const inner={type:'ColumnSet',columns:[{type:'Column',width:'stretch',items:[{type:'TextBlock',text:n+'. '+label,weight:'Bolder'},{type:'TextBlock',text:split+' · '+us,size:'Small',isSubtle:true,wrap:true,spacing:'None'}]},{type:'Column',width:'auto',items:[{type:'TextBlock',text:String(value),size:'Large',weight:'Bolder',horizontalAlignment:'Right'},Object.assign({type:'TextBlock',text:delta.t,size:'Small',spacing:'None',horizontalAlignment:'Right'},delta.c?{color:delta.c}:{isSubtle:true})]}]};
+    return indent?{type:'ColumnSet',spacing:'Small',columns:[spacer(indent),{type:'Column',width:100-2*indent,style:'emphasis',items:[inner]},spacer(indent)]}:{type:'Container',style:'emphasis',spacing:'Small',items:[inner]};
   }
   function funnel(kind,c,p,vs){
     const x=period(c,p),items=[tb('Changes shown '+vs,{isSubtle:true})];
     items.push(stage(0,2,'Impressions',F(x.imp),D(x.imp,x.impP,F),'Google '+F(x.gi)+' · Bing '+F(x.bi),'US '+F(x.usImp)));
     items.push(tb('▼ CTR '+PC(x.ctr)+' ('+D(x.ctr,x.ctrP,v=>v.toFixed(2),true,' pts').t+') · average Google position '+P1(x.pos)+' ('+D(x.posP,x.pos,P1,true).t+' places)',{isSubtle:true,horizontalAlignment:'Center',spacing:'Small'}));
     items.push(stage(8,3,'Clicks',F(x.clk),D(x.clk,x.clkP,F),'Google '+F(x.gk)+' · Bing '+F(x.bk),'US '+F(x.usClk)));
-    items.push(tb('▼ visits on the site, plus traffic sent by AI engines',{isSubtle:true,horizontalAlignment:'Center',spacing:'Small'}));
-    items.push(stage(16,4,'Traffic',F(x.trf),D(x.trf,x.trfP,F),'Search '+F(x.org)+' · AI engines '+F(x.ai),'US '+F(x.usTrf)));
+    items.push(stage(16,4,'Traffic (visits)',F(x.trf),D(x.trf,x.trfP,F),'Search '+F(x.org)+' · AI engines '+F(x.ai),'US '+F(x.usTrf)));
     return items;
   }
   // weekly scorecard for the current quarter
@@ -18402,19 +18401,12 @@ function sbBuildCards(snap,hist){
   }
   const brand=(g&&g.queries&&g.queries.week||[]).filter(r=>/era\s?core|erecore/i.test(r[0])).reduce((t,r)=>[t[0]+r[1],t[1]+r[2]],[0,0]);
   const P=[['ov_w','Week','week','week','prevWeek','against last week'],['ov_m','Month','month','month','prevMonth','against the same days last month'],['ov_q','Quarter','quarter','quarter','prevQuarter','against the same days last quarter'],['ov_y','Year','year','week','yoyWeek','against the same week last year']];
-  const A1=header('').concat([h('SEO funnel, all platforms combined'),{type:'TextBlock',text:'1. Rankings (Semrush, '+((snap.semrush&&snap.semrush.overview&&snap.semrush.overview.total)||'')+' tracked keywords, change against last week)',weight:'Bolder',wrap:true,size:'Small',spacing:'Small'}]);
-  tiles(rankTiles('week'),5).forEach(t=>A1.push(t));
-  A1.push(tb('▼ shown in search. Stages 2 to 4 switch by period:',{isSubtle:true,horizontalAlignment:'Center',spacing:'Small'}));
-  A1.push(tabs(P.map(x=>[x[0],x[1]])));
-  P.forEach((x,i)=>A1.push(box(x[0],i===0,funnel(x[2],x[3],x[4],x[5]))));
-  A1.push(tb('Brand searches this week (queries naming Eracore): '+F(brand[0])+' clicks from '+F(brand[1])+' impressions on Google.',{isSubtle:true,spacing:'Medium'}));
-  A1.push(tb('Posted with this card, as replies: weekly scorecard · service pages · blogs · AEO, backlinks and site health.',{isSubtle:true,spacing:'Small'}));
-
   // ── detail card ──
   const pageSet=snap.sitemap&&snap.sitemap.pages?snap.sitemap.pages.reduce((o,u)=>{try{o[new URL(u).pathname.replace(/\/*$/,'/')]=1;}catch(e){}return o;},{}):null;
   const cls=u=>sbClassify(u,pageSet);
   const short=u=>{try{return new URL(u).pathname;}catch(e){return u;}};
   const bingQ={};if(b&&b.queries&&b.queries.length){const latest=b.queries.reduce((m,r)=>r[1]>m?r[1]:m,'');b.queries.forEach(r=>{if(r[1]===latest)bingQ[String(r[0]).toLowerCase()]=r[5];});}
+  const sectionTop={};
   function section(kind,title,nq,np){
     const agg=rows=>(rows||[]).filter(r=>cls(r[0])===kind).reduce((t,r)=>{t.c+=r[1];t.i+=r[2];t.p+=r[4]*r[2];t.n++;return t;},{c:0,i:0,p:0,n:0});
     const w=agg(g&&g.pages&&g.pages.week),p=agg(g&&g.pages&&g.pages.prevWeek);
@@ -18423,6 +18415,7 @@ function sbBuildCards(snap,hist){
     const qa=(rows)=>{const m={};(rows||[]).forEach(r=>{if(cls(r[1])!==kind||/era\s?core|erecore/i.test(r[0]))return;const o=m[r[0]]||(m[r[0]]={c:0,i:0,p:0});o.c+=r[2];o.i+=r[3];o.p+=r[5]*r[3];});return m;};
     const qw=qa(g&&g.queryPages&&g.queryPages.week),qp=g&&g.queryPages&&g.queryPages.prevWeek?qa(g.queryPages.prevWeek):null;
     const top=Object.keys(qw).sort((x,y)=>qw[y].i-qw[x].i||qw[y].c-qw[x].c).slice(0,nq);
+    sectionTop[kind]=top.slice(0,3).map(q=>q+' ('+F(qw[q].i)+')').join(' · ');
     items.push(h('Top '+nq+' queries by impressions'));
     table(['Query','Google pos.','Bing pos.','Clicks','Impr.','Impr. WoW'],[6,2,2,2,2,2],top.map(q=>[q,P1(qw[q].i?qw[q].p/qw[q].i:null),bingQ[q.toLowerCase()]!=null&&bingQ[q.toLowerCase()]>0?String(bingQ[q.toLowerCase()]):'–',F(qw[q].c),F(qw[q].i),qp?D(qw[q].i,qp[q]?qp[q].i:0,F):'–'])).forEach(r=>items.push(r));
     const prevPage={};(g&&g.pages&&g.pages.prevWeek||[]).forEach(r=>prevPage[r[0]]=r);
@@ -18471,6 +18464,22 @@ function sbBuildCards(snap,hist){
   const size=o=>{const s=JSON.stringify(o);let n=0;for(let i=0;i<s.length;i++){const ch=s.charCodeAt(i);n+=ch<128?1:ch<2048?2:3;}return n;};
   // Teams rejects cards near 28 KB: shrink the query and page lists until each card is safely under
   const fit=(mk)=>{let nq=15,np=10,card=mk(nq,np);while(size(card)>22500&&(nq>5||np>5)){if(nq>5)nq--;if(np>5&&nq%2===0)np--;card=mk(nq,np);}return card;};
+  // ── main card: six section buttons; Overview holds the funnel, the others their headline tiles ──
+  const O=[{type:'TextBlock',text:'SEO funnel, all platforms combined',weight:'Bolder',wrap:true},{type:'TextBlock',text:'1. Rankings (Semrush, '+((sem&&sem.total)||'')+' tracked keywords, change against last week)',weight:'Bolder',wrap:true,size:'Small',spacing:'Small'}];
+  tiles(rankTiles('week'),5).forEach(t=>O.push(t));
+  O.push(tb('▼ shown in search. Stages 2 to 4 switch by period:',{isSubtle:true,horizontalAlignment:'Center',spacing:'Small'}));
+  O.push(tabs(P.map(x=>[x[0],x[1]])));
+  P.forEach((x,i)=>O.push(box(x[0],i===0,funnel(x[2],x[3],x[4],x[5]))));
+  O.push(tb('Brand searches this week (queries naming Eracore): '+F(brand[0])+' clicks from '+F(brand[1])+' impressions on Google.',{isSubtle:true,spacing:'Medium'}));
+  const more=txt=>tb(txt,{isSubtle:true,spacing:'Small'});
+  const svc=section('service','Service pages',5,5),blg=section('blog','Blogs',5,5);
+  const TOP=[['m_ov','Overview'],['m_svc','Service pages'],['m_blog','Blogs'],['m_aeo','AEO'],['m_bl','Backlinks'],['m_sh','Site health']];
+  const A1=header('').concat([tabs(TOP),box('m_ov',true,O),
+    box('m_svc',false,[svc[0],svc[2],more((sectionTop.service?'Most shown queries: '+sectionTop.service+'. ':'')+'Full tables are in the Service pages reply below.')]),
+    box('m_blog',false,[blg[0],blg[2],more((sectionTop.blog?'Most shown queries: '+sectionTop.blog+'. ':'')+'Full tables are in the Blogs reply below.')]),
+    box('m_aeo',false,(x=>[x[0],x[2],more('Engines and landing pages are in the last reply below.')])(aeo(0))),
+    box('m_bl',false,(x=>(x.length>2?[x[0],x[2]]:x).concat([more('Bing link and index counts are in the last reply below.')]))(backlinks())),
+    box('m_sh',false,health().slice(0,2).concat([more('Crawl detail and PageSpeed are in the last reply below.')]))]);
   const SEC=[['s_aeo','AEO'],['s_bl','Backlinks'],['s_sh','Site health']];
   const cards={
     overview:wrapCard(A1),
